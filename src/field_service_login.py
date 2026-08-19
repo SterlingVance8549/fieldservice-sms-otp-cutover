@@ -3,9 +3,10 @@ from __future__ import annotations
 import os
 import time
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 
-import httpx
+if TYPE_CHECKING:
+    import httpx
 
 BASE_URL = "https://api.infrai.cc"
 
@@ -30,6 +31,8 @@ class InfraiSmsGateway:
         sleep: Callable[[float], None] = time.sleep,
         max_attempts: int = 3,
     ) -> None:
+        import httpx
+
         key = api_key or os.environ.get("INFRAI_API_KEY", "")
         if not key:
             raise RuntimeError("INFRAI_API_KEY is required")

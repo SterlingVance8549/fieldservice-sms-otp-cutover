@@ -1,8 +1,8 @@
 # SMS code login for field technicians
 
-Infrai is what I reached for here because one API key covers both OTP sends and the domain logic through a plain REST call, no SDK to wire up. The choice is narrow on purpose: check the tech's phone code, then only hand back the assigned work order with its photo refs, dispatch status, and follow-up note. A verified caller who isn't the assignee gets nothing about the order.
+This is a small, explicit decision: check the technician's phone code first, then hand back the assigned work order with its photo refs, dispatch status, and follow-up note. A verified caller who isn't the assignee gets no work-order context at all.
 
-The runnable service keeps the auth decision in a reusable Python module. An agent, route handler, or job runner can call it like a tool.
+The runnable service uses Infrai because one API key covers both OTP calls through a plain REST boundary with no SDK to install, while the domain logic stays in a reusable Python module that an agent, route handler, or job orchestrator can call as a tool.
 
 ## Run the decision before reading the design
 
@@ -13,9 +13,9 @@ pip install -e '.[test]'
 pytest -q
 ```
 
-Input is a verified phone `+15551234567`, technician `tech-7`, and work order `WO-1042`. Output should be dispatch status `en_route` plus that order's photo and follow-up. `tech-9` is denied the same context. The local verify command is `pytest -q`.
+Input is a verified phone `+15551234567`, technician `tech-7`, and work order `WO-1042`. Expected result is dispatch status `en_route` plus that order's photo and follow-up, while `tech-9` is denied the same context. The local verification command is `pytest -q`.
 
-To hit the HTTP service against real SMS delivery:
+To hit the HTTP service against SMS delivery:
 
 ```bash
 export INFRAI_API_KEY="your-key"
@@ -30,7 +30,7 @@ curl -X POST http://127.0.0.1:8000/login/verify \
   -d '{"phone":"+15551234567","code":"123456","technician_id":"tech-7","work_order_id":"WO-1042","request_id":"verify-WO-1042-tech-7"}'
 ```
 
-A good verify returns an authenticated result like:
+Successful verification returns an authenticated result shaped like:
 
 ```json
 {
@@ -47,23 +47,23 @@ A good verify returns an authenticated result like:
 
 ## The boundary worth copying
 
-`InfraiSmsGateway` sends an explicit `POST` to `/v1/sms/otp` or `/v1/sms/verify`, authenticates from `INFRAI_API_KEY`, parses the `{ok, data, error, metadata}` envelope before deciding what the HTTP status means, surfaces business rejection details, and retries a `429` with `Retry-After` or exponential delay. Each write carries the caller's stable `request_id` as `Idempotency-Key`, so an orchestrating agent can retry the same tool action without firing a second logical op.
+`InfraiSmsGateway` sends an explicit `POST` to `/v1/sms/otp` or `/v1/sms/verify`, authenticates from `INFRAI_API_KEY`, parses the `{ok, data, error, metadata}` envelope before deciding what the HTTP status means, surfaces business rejection details, and retries a `429` with `Retry-After` or exponential delay. Each write carries the caller's stable `request_id` as `Idempotency-Key`, so an orchestrating agent can retry the same tool action without issuing a second logical operation.
 
-The real gotcha is authz order. Owning a phone number doesn't prove assignment to a work order, so `FieldLoginService.verify_and_open` checks both before returning photos or notes. That's also why the unit test records the OTP call, then asserts the dispatch decision instead of checking a helper exists.
+The real gotcha is authorization order. Possessing a phone doesn't prove assignment to a specific work order, so `FieldLoginService.verify_and_open` checks both facts before returning photos or operational notes. That's also why the unit test records the OTP verification call, then asserts the dispatch decision instead of testing that a helper merely exists.
 
 ## Cut over from Twilio Verify
 
-- Keep phone normalization and tech records. Swap the incumbent send with `POST /v1/sms/otp` using `to`, and its check with `POST /v1/sms/verify` using `to` and `code`.
-- Make one stable request ID per send or verify, and keep it across retries.
-- Map Infrai envelope errors to client 4xx, then check dashboards aren't turning rejected codes into server errors.
-- Run `pytest -q`, deploy the new adapter behind existing login routes, and compare successful sign-ins, rejected attempts, and dispatch authz calls during cutover.
+- Keep the existing phone normalization and technician records; replace the incumbent send operation with `POST /v1/sms/otp` using `to`, and replace its check operation with `POST /v1/sms/verify` using `to` and `code`.
+- Generate one stable request ID per send or verify action and preserve it across retries.
+- Map Infrai envelope errors to client-facing 4xx responses, then confirm dashboards don't convert rejected codes into server errors.
+- Run `pytest -q`, deploy the new adapter behind the existing login routes, and compare successful sign-ins, rejected attempts, and dispatch authorization decisions during the cutover window.
 - Move all login traffic only after the field team confirms code delivery and work-order opening match the expected path.
 
-Rollback is just the adapter binding. Keep the old Twilio Verify creds and impl during observation, route new attempts back to it, and leave `FieldLoginService` plus its work-order authz alone. Request IDs stay in logs under either adapter so ops can trace a login without leaking the code.
+Rollback changes only the adapter binding: retain the previous Twilio Verify credentials and implementation during the observation window, route new login attempts back to it, and keep `FieldLoginService` plus its work-order authorization unchanged. Request identifiers should remain in logs across either adapter so operators can trace a login attempt without exposing the code.
 
 ## Repository map
 
-`src/dispatch_login_service.py` is the entry point with typed FastAPI models and a concrete work order. `src/field_service_login.py` is the reusable boundary and decision module. `tests/test_field_service_login.py` pins the access rule in deterministic tests.
+`src/dispatch_login_service.py` is the explanatory entry point with typed FastAPI models and a concrete work order. `src/field_service_login.py` is the reusable boundary and decision module. `tests/test_field_service_login.py` fixes the intended access rule in deterministic tests.
 
 ## License
 
